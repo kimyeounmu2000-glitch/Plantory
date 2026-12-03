@@ -15,14 +15,33 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          fetch-depth: 4
       - name: Run model tests
-        run: node --test tests/legacy/tests.mjs
+        shell: pwsh
+        run: |
+          node --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test tests/legacy/tests.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run revisit browser tests with installed Chrome
         shell: pwsh
         run: |
           $env:PLANTORY_CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
           if (!(Test-Path -LiteralPath $env:PLANTORY_CHROME)) { throw 'Preinstalled Chrome is required; no package will be installed.' }
           node tests/check-revisit-ux.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run Sprint 4 save-race regressions with installed Chrome
+        shell: pwsh
+        timeout-minutes: 1
+        run: |
+          $env:PLANTORY_CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
+          if (!(Test-Path -LiteralPath $env:PLANTORY_CHROME)) { throw 'Preinstalled Chrome is required; no package will be installed.' }
+          $env:PLANTORY_TEST_HTML = Join-Path $env:RUNNER_TEMP 'plantory-historical-save-race.html'
+          node -e "require('node:fs').writeFileSync(process.env.PLANTORY_TEST_HTML, require('node:child_process').execFileSync('git', ['show', '4b739078b5764355473abc7fe9afa5635ddd1e9e:app/Plantory_3D_Integrated_original_models.html'], {maxBuffer: 8 * 1024 * 1024}))"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tests/check-save-races.cjs A
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify generated HTML
         shell: pwsh
