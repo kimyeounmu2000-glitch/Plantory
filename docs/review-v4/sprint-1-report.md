@@ -274,3 +274,9 @@ Node `node --test tests/legacy/tests.mjs`: 6/6 통과. 구형 모델 단위 검�
 - 저장 완료 관찰: 위 Playwright 검사에서 제거한 앱 원문 계측과 별도로, 새 CDP 검사는 격리된 루프백 HTTP 응답 사본에 읽기 전용 `storageQueue` 관찰 함수를 추가한다. 네이티브 Web Locks의 요청만 보면 아직 앱의 Promise 대기열에 있고 브라우저 잠금에 도달하지 않은 작업을 놓칠 수 있다. 전체 대기열이 완료된 후 결과를 단언하며, 앱의 저장 동작이나 커밋 HTML은 바꾸지 않는다.
 - 런타임 고정 보류: PR #8의 호스팅 러너 이미지 기본값은 Node `22.23.5`, Python `3.12.10`이며, PR #9의 이전 성공 실행은 두 버전을 직접 출력했다. 별도 승인 시 Node `22.23.5`를 `actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e`로 고정하는 안을 검토한다. 캐시를 끄더라도 사전 설치 버전이 없으면 다운로드가 발생할 수 있다. Python은 사전 설치된 `3.12.10`의 경로와 버전을 확인하는 방법을 우선 검토한다. 새 설정 액션, 런타임 설치 또는 다운로드는 별도 승인 사항이다.
 - Chrome 시작 실패 후속 조사: 로컬 Chrome과 PR #9의 [이전 호스팅 첫 시도](https://github.com/kimyeounmu2000-glitch/Plantory/actions/runs/47155057874/attempts/1)에서 재방문 검사의 브라우저 시작 단계가 실패했다. 같은 SHA의 [호스팅 재실행](https://github.com/kimyeounmu2000-glitch/Plantory/actions/runs/47155057874/attempts/2)은 통과했다. 재발하면 실행 파일의 종료 상태와 DevTools 포트 파일 생성 여부를 조사한다. 새 단계의 외부 제한 2분은 내부 54초 중단 및 60초 강제 종료와 정리 시간을 위한 여유이며, Chrome 시작 문제의 해결은 별도 과제다.
+
+### Chrome 시작 진단 후속
+
+- 관찰 이력 3건: 로컬 Chrome이 DevTools 포트 생성 전에 Crashpad 초기화 오류로 종료됐다. 호스팅에서는 [실행 47155057874 첫 시도](https://github.com/kimyeounmu2000-glitch/Plantory/actions/runs/47155057874/attempts/1)와 [실행 47158690597 첫 시도](https://github.com/kimyeounmu2000-glitch/Plantory/actions/runs/47158690597/attempts/1)의 재방문 단계에서 간헐적으로 브라우저 시작에 실패했다. 기존 호스팅 로그에는 Chrome의 실제 종료 상태와 stderr가 없어 로컬과 같은 Crashpad 기전인지는 확인되지 않았다.
+- 후속 로컬 격리 진단에서 Chrome 158은 두 시작 방식을 번갈아 실행한 총 14회 모두 `DevToolsActivePort` 생성 전 179–466ms에 종료했다. 종료 코드는 `4294930433`(signed `-36863`, hex `0xFFFF7001`)이며 Crashpad 초기화 실패와 named-pipe 트랜잭션 실패가 관측됐다. Edge 158은 비교 실행 4회 모두 포트를 생성했다. Chrome과 Edge의 검증 결과는 서로 대체할 수 없다.
+- 로컬 Crashpad 실패를 처음 유발한 원인, Windows 계정 및 실행 세션과의 관계, 호스팅 실패와의 관련성은 확인되지 않았다. 재방문 검사는 기존 시작 인자와 10초 제한을 유지하며 실행 실패, 포트 생성 전 종료, 프로세스 생존 상태의 시간 초과, 디버깅 연결 실패를 구분한다. 실패 메시지에는 경과 시간, 존재하는 종료 코드, 사전 정의된 stderr 표지만 남긴다. 진단 개선의 범위는 실패 유형 식별까지다.
