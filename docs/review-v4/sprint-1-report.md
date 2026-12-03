@@ -267,3 +267,10 @@ Node `node --test tests/legacy/tests.mjs`: 6/6 통과. 구형 모델 단위 검�
 - 배포 당시 HTTP HTML, 기준 커밋의 HTML, 독립 재생성 HTML의 SHA-256이 모두 `bbb8decc403dc4d14b7c8b35c80bb4183c21ff27f5bf11b58a01222b47313bc6`였다. 당시 Chrome·Edge 배포 스모크와 저장 경쟁 검사는 총 4회 통과했다. 독립 재검증 시점에는 Pages DNS 조회 오류로 현재 라이브 응답과 스모크를 확인하지 못했다.
 - PR CI 보강: 설치된 Chrome과 Node 내장 CDP 연결로 저장 잠금 중 중복 제출을 차단하고, 취소된 제출이 새 미저장 초안과 기존 기록에 영향을 주지 않는지 확인한다. 저장된 기록의 ID와 내용을 새로고침 후 비교한다. 대기 중인 삭제 경쟁은 기존 `check-save-submission.cjs`의 범위로 남는다.
 - 보류: `check-growth.cjs`가 파일 URL 문자열을 조합할 때 경로의 `#`를 조각 식별자로 해석하는 문제가 있다. 향후 CI 편입 전에 `pathToFileURL()`로 보완하고 특수문자 경로에서 다시 확인한다.
+
+### PR #9 독립 검토 후속
+
+- 호스팅 CI 범위: `tests/check-*.cjs` 25개 중 `check-revisit-ux.cjs`와 `check-save-races.cjs` 2개가 실행되며 나머지 23개는 호스팅 CI 밖에 있다. 이 집계에서 `tests/legacy/tests.mjs`는 제외했다. 대기 중인 삭제 경쟁은 기존 `tests/check-save-submission.cjs`를 수동으로 실행할 때만 검사한다.
+- 저장 완료 관찰: 위 Playwright 검사에서 제거한 앱 원문 계측과 별도로, 새 CDP 검사는 격리된 루프백 HTTP 응답 사본에 읽기 전용 `storageQueue` 관찰 함수를 추가한다. 네이티브 Web Locks의 요청만 보면 아직 앱의 Promise 대기열에 있고 브라우저 잠금에 도달하지 않은 작업을 놓칠 수 있다. 전체 대기열이 완료된 후 결과를 단언하며, 앱의 저장 동작이나 커밋 HTML은 바꾸지 않는다.
+- 런타임 고정 보류: PR #8의 호스팅 러너 이미지 기본값은 Node `22.23.5`, Python `3.12.10`이며, PR #9의 이전 성공 실행은 두 버전을 직접 출력했다. 별도 승인 시 Node `22.23.5`를 `actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e`로 고정하는 안을 검토한다. 캐시를 끄더라도 사전 설치 버전이 없으면 다운로드가 발생할 수 있다. Python은 사전 설치된 `3.12.10`의 경로와 버전을 확인하는 방법을 우선 검토한다. 새 설정 액션, 런타임 설치 또는 다운로드는 별도 승인 사항이다.
+- Chrome 시작 실패 후속 조사: 로컬 Chrome과 PR #9의 [이전 호스팅 첫 시도](https://github.com/kimyeounmu2000-glitch/Plantory/actions/runs/47155057874/attempts/1)에서 재방문 검사의 브라우저 시작 단계가 실패했다. 같은 SHA의 [호스팅 재실행](https://github.com/kimyeounmu2000-glitch/Plantory/actions/runs/47155057874/attempts/2)은 통과했다. 재발하면 실행 파일의 종료 상태와 DevTools 포트 파일 생성 여부를 조사한다. 새 단계의 외부 제한 2분은 내부 54초 중단 및 60초 강제 종료와 정리 시간을 위한 여유이며, Chrome 시작 문제의 해결은 별도 과제다.

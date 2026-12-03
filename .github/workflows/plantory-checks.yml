@@ -33,7 +33,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run Sprint 4 save-race regressions with installed Chrome
         shell: pwsh
-        timeout-minutes: 1
+        timeout-minutes: 2
         run: |
           $env:PLANTORY_CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
           if (!(Test-Path -LiteralPath $env:PLANTORY_CHROME)) { throw 'Preinstalled Chrome is required; no package will be installed.' }

@@ -16,6 +16,9 @@ const chromePath = process.env.PLANTORY_CHROME ||
   'C:/Program Files/Google/Chrome/Application/chrome.exe';
 
 async function main() {
+  if (typeof globalThis.WebSocket !== 'function') {
+    throw new Error('Sprint 4 save-race checks require a Node.js runtime with global WebSocket support (found ' + process.version + ').');
+  }
   const mode = process.argv[2] || 'both';
   assert(['A', 'B', 'both'].includes(mode), 'Expected scenario A, B, or both');
   const source = fs.readFileSync(htmlPath, 'utf8');
