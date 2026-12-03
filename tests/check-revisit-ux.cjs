@@ -118,7 +118,10 @@ class ChromiumStartupError extends Error{}
     }catch{
      const message='Could not remove the isolated Chromium profile.';
      if(startupError)startupError.message+=' '+message;
-     else throw new Error(message);
+     else{
+      console.error(message);
+      process.exitCode=1;
+     }
     }
    }
   }
