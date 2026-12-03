@@ -16,13 +16,28 @@ jobs:
         with:
           persist-credentials: false
       - name: Run model tests
-        run: node --test tests/legacy/tests.mjs
+        shell: pwsh
+        run: |
+          node --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test tests/legacy/tests.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run revisit browser tests with installed Chrome
         shell: pwsh
         run: |
           $env:PLANTORY_CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
           if (!(Test-Path -LiteralPath $env:PLANTORY_CHROME)) { throw 'Preinstalled Chrome is required; no package will be installed.' }
           node tests/check-revisit-ux.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run Sprint 4 save-race regressions with installed Chrome
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $env:PLANTORY_CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
+          if (!(Test-Path -LiteralPath $env:PLANTORY_CHROME)) { throw 'Preinstalled Chrome is required; no package will be installed.' }
+          node tests/check-save-races.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify generated HTML
         shell: pwsh
