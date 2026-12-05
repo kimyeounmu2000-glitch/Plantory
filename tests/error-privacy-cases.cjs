@@ -1,76 +1,217 @@
 // Error-message privacy cases. The save-race runner owns the browser and collects console output.
+// Each case runs independently so a baseline run reports every exposure path, not only the first.
 const assert = require('node:assert/strict');
 const { setTimeout: delay } = require('node:timers/promises');
 
-// Non-JSON text makes V8 echo the input start in SyntaxError messages.
+// Non-JSON text makes V8 echo the input start in SyntaxError messages: a short value is quoted
+// whole, a long one is cut to its first ten characters ("ZQX-PRIVAT"...).
 const marker = 'ZQX-PRIVATE-한글🌱';
+const shortMarker = 'ZQX7';
+const fragments = [marker, marker.slice(0, 10), shortMarker, 'ZQX', 'PRIVAT', '한글🌱'];
 const oldStore = 'plantory_full_mvp_v2';
 const settings = { hasOnboarded:true };
+const readFallback = '예상하지 못한 오류로 중단했어요. 새로고침 후 다시 시도해 주세요.';
+const backupFallback = '원문 백업을 만들지 못했어요. 저장소 원문은 그대로 유지됩니다.';
 
-module.exports = async function checkErrorPrivacy({ evaluate, load, storeKey, consoleMessages }) {
+module.exports = async function checkErrorPrivacy({ evaluate, load, send, draft, submit, drain, storeKey, consoleMessages }) {
+  const pendingKey = storeKey + '-migration-pending';
   const reload = () => load('Page.reload', {});
   const get = key => evaluate(key => localStorage.getItem(key), key);
   const pageText = () => evaluate(() => document.body.innerText);
+  const status = () => evaluate(() => document.querySelector('#migrationStatus').textContent);
   async function settle() {
     // Console events are delivered asynchronously; a round trip flushes those already queued.
     await evaluate(() => new Promise(resolve => setTimeout(resolve, 50)));
   }
-  function assertNoMarker(texts, label) {
-    for (const text of texts) assert(!text.includes('ZQX'), label + ' exposed a synthetic marker: ' + text);
+  function assertClean(texts, label) {
+    for (const text of texts) {
+      for (const fragment of fragments) {
+        assert(!text.includes(fragment), label + ' exposed synthetic fragment "' + fragment + '": ' + text);
+      }
+    }
+  }
+  async function prepare(entries) {
+    await evaluate(entries => {
+      localStorage.clear();
+      for (const [key, value] of entries) localStorage.setItem(key, value);
+    }, entries);
+    consoleMessages.length = 0;
+    await reload();
   }
   async function waitForStatus(expected) {
     const deadline = Date.now() + 3_000;
     while (Date.now() < deadline) {
-      const text = await evaluate(() => document.querySelector('#migrationStatus').textContent);
+      const text = await status();
       if (text.includes(expected)) return text;
       await delay(40);
     }
-    throw Error('Expected migration status: ' + expected);
+    throw Error('Expected migration status "' + expected + '", found "' + await status() + '"');
+  }
+  async function logsFor(prefix) {
+    await settle();
+    return consoleMessages.filter(text => text.includes(prefix));
+  }
+  // Installs a page-side fault whose error carries the marker in both its name and message.
+  const fault = (target, method, errorType) => evaluate((target, method, errorType, marker) => {
+    const owner = target === 'storage' ? Storage.prototype : target === 'locks' ? navigator.locks : URL;
+    window.plantoryTestFault = { owner, method, original: Object.getOwnPropertyDescriptor(owner, method) };
+    owner[method] = function () {
+      const error = new globalThis[errorType](marker + ' ' + method);
+      if (errorType === 'Error') error.name = marker;
+      if (target === 'locks') return Promise.reject(error);
+      throw error;
+    };
+  }, target, method, errorType, marker);
+  const clearFault = () => evaluate(() => {
+    const { owner, method, original } = window.plantoryTestFault;
+    if (original) Object.defineProperty(owner, method, original);
+    else delete owner[method];
+    delete window.plantoryTestFault;
+  });
+
+  const failures = [];
+  async function check(label, body) {
+    try {
+      await body();
+      console.log('PASS privacy: ' + label);
+    } catch (error) {
+      failures.push(label + ': ' + error.message);
+      console.log('FAIL privacy: ' + label + ' -- ' + error.message);
+    }
   }
 
-  // 1. Corrupted current storage: diagnostics keep the error type but never the stored text.
-  const corrupted = marker + ' memo';
-  await evaluate((key, value) => localStorage.setItem(key, value), storeKey, corrupted);
-  consoleMessages.length = 0;
-  await reload();
-  await settle();
-  const readLogs = consoleMessages.filter(text => text.includes('저장소 읽기 실패'));
-  assert.equal(readLogs.length, 1, 'Expected one storage read diagnostic');
-  assert(readLogs[0].includes('SyntaxError'), 'Storage read diagnostic must keep the error type');
-  assertNoMarker(consoleMessages, 'Storage read console');
-  assertNoMarker([await pageText()], 'Storage read page');
-  assert.equal(await get(storeKey), corrupted, 'Corrupted original must be preserved');
-  console.log('PASS privacy: corrupted storage logs only the error type and preserves the original');
+  // 1. Startup read of corrupted current storage: complete and truncated V8 excerpts.
+  for (const [label, corrupted] of [['complete', shortMarker], ['truncated', marker + ' memo']]) {
+    await check('corrupted storage read logs only the error type (' + label + ' marker)', async () => {
+      await prepare([[storeKey, corrupted]]);
+      const logs = await logsFor('저장소 읽기 실패');
+      assertClean([...consoleMessages, await pageText()], 'Storage read');
+      assert.equal(logs.length, 1, 'Expected one storage read diagnostic');
+      assert.equal(logs[0], '저장소 읽기 실패: SyntaxError', 'Diagnostic must keep only the error type');
+      assert.equal(await get(storeKey), corrupted, 'Corrupted original must be preserved');
+    });
+  }
 
-  // 2. Corrupted v2 original during migration: the user-facing message stays generic.
-  const corruptedOld = marker + ' legacy';
-  await evaluate((key, oldKey, value) => {
-    localStorage.removeItem(key);
-    localStorage.removeItem(key + '-migration-pending');
-    localStorage.setItem(oldKey, value);
-  }, storeKey, oldStore, corruptedOld);
-  consoleMessages.length = 0;
-  await reload();
-  assert.equal(await evaluate(() => document.querySelector('#migrationNotice').hidden), false, 'Migration notice must open');
-  await evaluate(() => document.querySelector('#migrationApply').click());
-  const status = await waitForStatus('원본이 올바른 JSON 형식이 아니에요.');
-  assert(status.includes('원본은 변경하지 않았어요.'));
-  await settle();
-  assertNoMarker([status, await pageText(), ...consoleMessages], 'Migration failure');
-  assert.equal(await get(oldStore), corruptedOld, 'Migration source must be unchanged');
-  assert.equal(await get(storeKey), null, 'Migration must not create a copy');
-  assert.equal(await get(storeKey + '-migration-pending'), null, 'Migration must not leave a journal');
-  console.log('PASS privacy: corrupted migration source shows a generic message and stays unchanged');
+  // 2. Startup read failing with an unexpected error whose name and message carry the marker.
+  await check('unexpected storage read error hides an untrusted name and message', async () => {
+    const value = JSON.stringify({ version:2, items:[], awards:{}, settings });
+    const { identifier } = await send('Page.addScriptToEvaluateOnNewDocument', { source: `{
+      const read = Storage.prototype.getItem;
+      Storage.prototype.getItem = function (key) {
+        if (key !== ${JSON.stringify(storeKey)}) return read.call(this, key);
+        const error = Error(${JSON.stringify(marker)} + ' getItem');
+        error.name = ${JSON.stringify(marker)};
+        throw error;
+      };
+    }` });
+    try {
+      await prepare([[storeKey, value]]);
+      const logs = await logsFor('저장소 읽기 실패');
+      assertClean([...consoleMessages, await pageText()], 'Unexpected storage read');
+      assert.deepEqual(logs, ['저장소 읽기 실패: Error']);
+    } finally {
+      await send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+    }
+    await reload();
+    assert.equal(await get(storeKey), value, 'Stored value must be unchanged');
+  });
 
-  // 3. Application-authored migration guidance remains visible.
-  const current = JSON.stringify({ version:2, items:[], awards:{}, settings });
-  await evaluate((key, value) => localStorage.setItem(key, value), storeKey, current);
+  // 3. Save failures inside and around the storage lock keep the stored value unchanged.
+  async function seedTasks() {
+    await prepare([[storeKey, JSON.stringify({ version:2, items:[], awards:{}, settings })]]);
+    for (const title of ['Synthetic privacy task 1', 'Synthetic privacy task 2']) {
+      await draft(title, 'Synthetic privacy note');
+      await submit(1);
+      await drain();
+    }
+    await reload();
+    return get(storeKey);
+  }
+  const toggleFirst = async () => {
+    await evaluate(() => {
+      const box = document.querySelector('input[type=checkbox][aria-label="Synthetic privacy task 1 완료 표시"]');
+      if (!box) throw Error('Synthetic task checkbox not found');
+      box.checked = true;
+      box.dispatchEvent(new Event('change'));
+    });
+    await drain();
+  };
+  for (const [label, target, method, errorType, prefix, kind] of [
+    ['storage write failure', 'storage', 'setItem', 'Error', '저장 실패', 'Error'],
+    ['storage lock failure', 'locks', 'request', 'TypeError', '저장 작업 실패', 'TypeError'],
+  ]) {
+    await check(label + ' logs a fixed diagnostic and keeps the stored value', async () => {
+      const before = await seedTasks();
+      consoleMessages.length = 0;
+      await fault(target, method, errorType);
+      try {
+        await toggleFirst();
+      } finally {
+        await clearFault();
+      }
+      const logs = await logsFor(prefix);
+      assertClean([...consoleMessages, await pageText()], label);
+      assert.deepEqual(logs, [prefix + ': ' + kind]);
+      assert.match(await pageText(), /저장하지 못했어요|저장 작업을 완료하지 못했어요/, 'Storage guidance must remain');
+      assert.equal(await get(storeKey), before, 'Stored value must be unchanged');
+      await reload();
+      assert.equal(await get(storeKey), before, 'Stored value must survive reload');
+    });
+  }
+
+  // 4. Migration of a corrupted v2 original: complete and truncated V8 excerpts.
+  for (const [label, corruptedOld] of [['complete', shortMarker], ['truncated', marker + ' legacy']]) {
+    await check('corrupted migration source shows fixed guidance (' + label + ' marker)', async () => {
+      await prepare([[oldStore, corruptedOld]]);
+      assert.equal(await evaluate(() => document.querySelector('#migrationNotice').hidden), false, 'Migration notice must open');
+      await evaluate(() => document.querySelector('#migrationApply').click());
+      const text = await waitForStatus('원본이 올바른 JSON 형식이 아니에요.');
+      assert(text.includes('원본은 변경하지 않았어요.'));
+      await settle();
+      assertClean([text, await pageText(), ...consoleMessages], 'Migration parse failure');
+      assert.equal(await get(oldStore), corruptedOld, 'Migration source must be unchanged');
+      assert.equal(await get(storeKey), null, 'Migration must not create a copy');
+      assert.equal(await get(pendingKey), null, 'Migration must not leave a journal');
+    });
+  }
+
+  // 5. Unexpected non-SyntaxError failures in both migration actions.
+  const legacy = JSON.stringify({ version:2, items:[], awards:{}, settings });
+  for (const [label, button, target, method, expected] of [
+    ['migration apply', '#migrationApply', 'locks', 'request', readFallback],
+    ['migration original backup', '#migrationBackup', 'url', 'createObjectURL', backupFallback],
+  ]) {
+    await check(label + ' hides an unexpected error behind fixed guidance', async () => {
+      await prepare([[oldStore, legacy]]);
+      await fault(target, method, 'TypeError');
+      try {
+        await evaluate(selector => document.querySelector(selector).click(), button);
+        const text = await waitForStatus(expected);
+        await settle();
+        assertClean([text, await pageText(), ...consoleMessages], label);
+      } finally {
+        await clearFault();
+      }
+      assert.equal(await get(oldStore), legacy, 'Migration source must be unchanged');
+      assert.equal(await get(storeKey), null, 'Migration must not create a copy');
+      assert.equal(await get(pendingKey), null, 'Migration must not leave a journal');
+    });
+  }
+
+  // 6. Application-authored guidance stays visible in both migration actions.
+  await check('application-authored migration guidance is preserved', async () => {
+    const current = JSON.stringify({ version:2, items:[], awards:{}, settings });
+    // A pending journal without any original opens the notice with nothing to back up or migrate.
+    await prepare([[storeKey, current], [pendingKey, legacy]]);
+    await evaluate(() => document.querySelector('#migrationBackup').click());
+    await waitForStatus('기존 원본을 찾을 수 없어요.');
+    await evaluate(() => document.querySelector('#migrationApply').click());
+    await waitForStatus('이전 가능한 v2 기록이 없어요.');
+    assert.equal(await get(storeKey), current);
+    assert.equal(await get(pendingKey), legacy, 'Pending journal must be preserved');
+  });
+
+  await evaluate(() => localStorage.clear());
   await reload();
-  await evaluate(() => document.querySelector('#migrationApply').click());
-  await waitForStatus('새 기록이 이미 있어 덮어쓰지 않았어요.');
-  assert.equal(await get(storeKey), current);
-  assert.equal(await get(oldStore), corruptedOld);
-  await evaluate((oldKey) => localStorage.removeItem(oldKey), oldStore);
-  await reload();
-  console.log('PASS privacy: application-authored migration guidance is preserved');
+  assert.deepEqual(failures, [], 'Error privacy failures');
 };

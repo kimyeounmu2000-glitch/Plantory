@@ -449,12 +449,14 @@ function normalize(input){
  }
  return result;
 }
+// Diagnostics name only known error types; messages can quote stored text.
+function errorKind(e){return['SyntaxError','TypeError','RangeError','QuotaExceededError','SecurityError','InvalidStateError','NotFoundError','AbortError'].includes(e?.name)?e.name:'Error'}
 let data=defaultData(),persistError=false,storageSnapshot=null,migrationBlocked=false;
 try{
  const latest=localStorage.getItem(STORE);storageSnapshot=latest;
  if(latest!==null)data=normalize(JSON.parse(latest));
  migrationBlocked=localStorage.getItem(MIGRATION)!==null||(latest===null&&(localStorage.getItem(OLD_STORE)!==null||localStorage.getItem(LEGACY)!==null));
-}catch(e){persistError=true;console.warn('저장소 읽기 실패:',e?.name||'Error')}
+}catch(e){persistError=true;console.warn('저장소 읽기 실패:',errorKind(e))}
 let view='home',selected=today(),month=new Date(fromKey(today()).getFullYear(),fromKey(today()).getMonth(),1),editorType='task',editId=null,editingColor=null,toaster=null;
 function notify(s,persistent=false){const t=$('toast');t.textContent=s;t.hidden=false;clearTimeout(toaster);if(!persistent)toaster=setTimeout(()=>t.hidden=true,3400)}
 let failedEditorDraft=false;
@@ -472,7 +474,7 @@ function persist(){
   if(localStorage.getItem(STORE)!==storageSnapshot){storageWarning('다른 탭에서 기록이 변경되어 저장하지 않았어요. 다른 탭을 닫고 새로고침 후 다시 시도해 주세요.');return false}
   if(data.items.length>MAX_RECORDS){storageWarning('기록은 최대 '+MAX_RECORDS+'개까지 저장할 수 있어요. 기존 기록을 정리한 뒤 다시 시도해 주세요.');return false}
   const next=JSON.stringify(data);localStorage.setItem(STORE,next);storageSnapshot=next;failedEditorDraft=false;return true;
- }catch(e){storageWarning('저장하지 못했어요. 저장 공간 또는 브라우저 설정을 확인한 뒤 다시 저장해 주세요.');console.warn(e);return false}
+ }catch(e){storageWarning('저장하지 못했어요. 저장 공간 또는 브라우저 설정을 확인한 뒤 다시 저장해 주세요.');console.warn('저장 실패:',errorKind(e));return false}
 }
 // Serialize the entire edit, including rollback, so async lock waits never share partial state.
 let storageQueue=Promise.resolve();
@@ -484,7 +486,7 @@ function storageMutation(action){return function(...args){
   if(persistError){storageWarning('기존 기록을 읽지 못해 저장을 중단했어요. 원본은 보존됩니다.');return}
   if(!navigator.locks){render();storageWarning('안전한 저장 잠금을 사용할 수 없어 저장하지 않았어요. 최신 브라우저의 HTTPS 주소에서 다시 시도해 주세요. 주소가 바뀌면 기존 기록은 자동 이동하지 않아요.');return}
   try{await navigator.locks.request(STORE+'-write',()=>action(...args))}
-  catch(e){render();storageWarning('저장 작업을 완료하지 못했어요. 다시 시도해 주세요.');console.warn(e)}
+  catch(e){render();storageWarning('저장 작업을 완료하지 못했어요. 다시 시도해 주세요.');console.warn('저장 작업 실패:',errorKind(e))}
  };
  storageQueue=storageQueue.then(run,run);return storageQueue;
 }}
@@ -581,7 +583,7 @@ function commitTasks(change, message, finishEditor) {
   }
  } catch (e) {
   notify('기록은 저장했지만 화면을 갱신하지 못했어요. 새로고침해 주세요.',true);
-  console.warn(e);
+  console.warn('화면 갱신 실패:',errorKind(e));
  }
  return true;
 }
@@ -688,38 +690,41 @@ function openHelp(){overlayOpen('helpOverlay')}
 function setupMigration(){
  const panel=$('migrationNotice'),status=$('migrationStatus');panel.hidden=!migrationBlocked;
  const message=text=>{status.textContent=text};
+ // Only messages created by notice() are shown; other errors get fixed guidance.
+ const trusted=new WeakSet(),notice=text=>{const error=Error(text);trusted.add(error);return error};
+ const explain=(e,fallback)=>trusted.has(e)?e.message:fallback;
  $('migrationBackup').addEventListener('click',()=>{
   try{
    const raw=localStorage.getItem(OLD_STORE)??localStorage.getItem(LEGACY);
-   if(raw===null)throw Error('기존 원본을 찾을 수 없어요.');
-   if(new TextDecoder('utf-8',{ignoreBOM:true}).decode(new TextEncoder().encode(raw))!==raw)throw Error('원문을 파일로 정확히 보존할 수 없어 저장소 원문을 유지했어요.');
+   if(raw===null)throw notice('기존 원본을 찾을 수 없어요.');
+   if(new TextDecoder('utf-8',{ignoreBOM:true}).decode(new TextEncoder().encode(raw))!==raw)throw notice('원문을 파일로 정확히 보존할 수 없어 저장소 원문을 유지했어요.');
    const url=URL.createObjectURL(new Blob([raw],{type:'text/plain;charset=utf-8'})),a=document.createElement('a');
    a.href=url;a.download='plantory-v2-original-'+today()+'.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);
    message('원문 백업을 시작했어요. 정상 JSON이면 복원에 사용할 수 있어요. 손상 원문은 복구 검토용이에요.');
-  }catch(e){message(e.message)}
+  }catch(e){message(explain(e,'원문 백업을 만들지 못했어요. 저장소 원문은 그대로 유지됩니다.'))}
  });
  $('migrationApply').addEventListener('click',async()=>{
   try{
-   if(!navigator.locks)throw Error('안전한 저장 잠금이 없어 이전하지 않았어요. 최신 HTTPS 브라우저에서 다시 시도해 주세요.');
+   if(!navigator.locks)throw notice('안전한 저장 잠금이 없어 이전하지 않았어요. 최신 HTTPS 브라우저에서 다시 시도해 주세요.');
    await navigator.locks.request(STORE+'-write',()=>{
     const target=localStorage.getItem(STORE),pending=localStorage.getItem(MIGRATION),raw=localStorage.getItem(OLD_STORE);
-    if(target!==null&&pending===null)throw Error('새 기록이 이미 있어 덮어쓰지 않았어요. 새로고침해 주세요.');
-    if(raw===null)throw Error('이전 가능한 v2 기록이 없어요. 초기 프로토타입 기록은 자동 변환하지 않고 보존합니다.');
+    if(target!==null&&pending===null)throw notice('새 기록이 이미 있어 덮어쓰지 않았어요. 새로고침해 주세요.');
+    if(raw===null)throw notice('이전 가능한 v2 기록이 없어요. 초기 프로토타입 기록은 자동 변환하지 않고 보존합니다.');
     const source=normalize(JSON.parse(raw));
-    if(pending!==null&&pending!==raw)throw Error('이전 중 원본이 변경됐어요. 양쪽 기록을 보존했으며 자동 재이전하지 않아요. 백업 후 복구 검토가 필요해요.');
-    if(target!==null&&target!==raw)throw Error('이전 복사본이 원본과 달라 중단했어요. 두 기록을 그대로 보존합니다.');
+    if(pending!==null&&pending!==raw)throw notice('이전 중 원본이 변경됐어요. 양쪽 기록을 보존했으며 자동 재이전하지 않아요. 백업 후 복구 검토가 필요해요.');
+    if(target!==null&&target!==raw)throw notice('이전 복사본이 원본과 달라 중단했어요. 두 기록을 그대로 보존합니다.');
     if(!confirm(`할 일·일정 ${source.items.length}개와 꽃 ${Object.keys(source.awards).length}개를 옮길까요? 구버전 탭을 닫고 원본 백업을 보관했는지 확인해 주세요. 이후 구버전 변경은 동기화되지 않아요.`))return;
-    if(localStorage.getItem(OLD_STORE)!==raw)throw Error('확인 중 원본이 변경되어 이전하지 않았어요. 다시 확인해 주세요.');
+    if(localStorage.getItem(OLD_STORE)!==raw)throw notice('확인 중 원본이 변경되어 이전하지 않았어요. 다시 확인해 주세요.');
     // Journal is written first: interruption never turns an unverified copy into writable data.
     if(pending===null)localStorage.setItem(MIGRATION,raw);
     migrationBlocked=true;
     if(target===null)localStorage.setItem(STORE,raw);
-    if(localStorage.getItem(STORE)!==raw||localStorage.getItem(OLD_STORE)!==raw)throw Error('이전 결과 확인이 필요해요. 원본과 복사본을 보존하고 저장을 중단했어요.');
+    if(localStorage.getItem(STORE)!==raw||localStorage.getItem(OLD_STORE)!==raw)throw notice('이전 결과 확인이 필요해요. 원본과 복사본을 보존하고 저장을 중단했어요.');
     localStorage.removeItem(MIGRATION);
     message('이전과 원문 일치 확인을 완료했어요. 새 저장 공간을 엽니다.');
     location.reload();
    });
-  }catch(e){message('이전하지 못했거나 확인이 필요해요. 원본은 변경하지 않았어요. '+(e instanceof SyntaxError?'원본이 올바른 JSON 형식이 아니에요.':e.message))}
+  }catch(e){message('이전하지 못했거나 확인이 필요해요. 원본은 변경하지 않았어요. '+explain(e,e instanceof SyntaxError?'원본이 올바른 JSON 형식이 아니에요.':'예상하지 못한 오류로 중단했어요. 새로고침 후 다시 시도해 주세요.'))}
  });
 }
 
