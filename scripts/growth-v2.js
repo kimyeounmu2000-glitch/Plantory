@@ -39,7 +39,7 @@ function animateGrowth(from, to) {
  step(from);
 }
 // Commit one snapshot: a failed write rolls back tasks, settings, growth and rewards.
-function commitTasks(change, message) {
+function commitTasks(change, message, finishEditor) {
  const before = structuredClone(data), previousStage = stage(),rewardSource=document.activeElement.closest('.entry')?.dataset.id,wasCheck=document.activeElement.matches('.check');
  let awarded, k, saved = false;
  try {
@@ -53,8 +53,18 @@ function commitTasks(change, message) {
   if (!saved) data = before;
  }
  if (!saved) { render();if(wasCheck)focusTaskCheck(rewardSource); return false; }
- render();if(wasCheck)focusTaskCheck(rewardSource); animateGrowth(previousStage, stage());
- if (awarded) showRewardCelebration(k,rewardSource);
- else if (message) notify(message);
+ try {
+  try {
+   render();if(wasCheck)focusTaskCheck(rewardSource); animateGrowth(previousStage, stage());
+   if (awarded) showRewardCelebration(k,rewardSource);
+   else if (message) notify(message);
+  } finally {
+   // The editor must finish its committed operation even when the view refresh fails.
+   finishEditor?.();
+  }
+ } catch (e) {
+  notify('기록은 저장했지만 화면을 갱신하지 못했어요. 새로고침해 주세요.',true);
+  console.warn(e);
+ }
  return true;
 }
