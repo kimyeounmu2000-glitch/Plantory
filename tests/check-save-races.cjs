@@ -281,7 +281,7 @@ async function main() {
         evaluate, load, send, draft, submit, drain, editorState, confirm, profile, storeKey,
       });
       await require('./error-privacy-cases.cjs')({
-        evaluate, load, send, draft, submit, drain, storeKey, consoleMessages,
+        evaluate, load, send, draft, submit, drain, storeKey, consoleMessages, pageErrors,
       });
     }
     assert.deepEqual(pageErrors, [], 'Unexpected browser errors');

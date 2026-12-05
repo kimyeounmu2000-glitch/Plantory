@@ -450,7 +450,7 @@ function normalize(input){
  return result;
 }
 // Diagnostics name only known error types; messages can quote stored text.
-function errorKind(e){return['SyntaxError','TypeError','RangeError','QuotaExceededError','SecurityError','InvalidStateError','NotFoundError','AbortError'].includes(e?.name)?e.name:'Error'}
+function errorKind(e){let name;try{name=e?.name}catch{return'Error'}return typeof name==='string'&&['SyntaxError','TypeError','RangeError','QuotaExceededError','SecurityError','InvalidStateError','NotFoundError','AbortError'].includes(name)?name:'Error'}
 let data=defaultData(),persistError=false,storageSnapshot=null,migrationBlocked=false;
 try{
  const latest=localStorage.getItem(STORE);storageSnapshot=latest;
@@ -690,9 +690,9 @@ function openHelp(){overlayOpen('helpOverlay')}
 function setupMigration(){
  const panel=$('migrationNotice'),status=$('migrationStatus');panel.hidden=!migrationBlocked;
  const message=text=>{status.textContent=text};
- // Only messages created by notice() are shown; other errors get fixed guidance.
- const trusted=new WeakSet(),notice=text=>{const error=Error(text);trusted.add(error);return error};
- const explain=(e,fallback)=>trusted.has(e)?e.message:fallback;
+ // Only text recorded by notice() is shown; other errors get fixed guidance without being inspected.
+ const trusted=new WeakMap(),notice=text=>{const error=Error(text);trusted.set(error,text);return error};
+ const explain=(e,fallback)=>trusted.get(e)??fallback;
  $('migrationBackup').addEventListener('click',()=>{
   try{
    const raw=localStorage.getItem(OLD_STORE)??localStorage.getItem(LEGACY);
@@ -710,7 +710,8 @@ function setupMigration(){
     const target=localStorage.getItem(STORE),pending=localStorage.getItem(MIGRATION),raw=localStorage.getItem(OLD_STORE);
     if(target!==null&&pending===null)throw notice('새 기록이 이미 있어 덮어쓰지 않았어요. 새로고침해 주세요.');
     if(raw===null)throw notice('이전 가능한 v2 기록이 없어요. 초기 프로토타입 기록은 자동 변환하지 않고 보존합니다.');
-    const source=normalize(JSON.parse(raw));
+    let parsed;try{parsed=JSON.parse(raw)}catch{throw notice('원본이 올바른 JSON 형식이 아니에요.')}
+    const source=normalize(parsed);
     if(pending!==null&&pending!==raw)throw notice('이전 중 원본이 변경됐어요. 양쪽 기록을 보존했으며 자동 재이전하지 않아요. 백업 후 복구 검토가 필요해요.');
     if(target!==null&&target!==raw)throw notice('이전 복사본이 원본과 달라 중단했어요. 두 기록을 그대로 보존합니다.');
     if(!confirm(`할 일·일정 ${source.items.length}개와 꽃 ${Object.keys(source.awards).length}개를 옮길까요? 구버전 탭을 닫고 원본 백업을 보관했는지 확인해 주세요. 이후 구버전 변경은 동기화되지 않아요.`))return;
@@ -724,7 +725,7 @@ function setupMigration(){
     message('이전과 원문 일치 확인을 완료했어요. 새 저장 공간을 엽니다.');
     location.reload();
    });
-  }catch(e){message('이전하지 못했거나 확인이 필요해요. 원본은 변경하지 않았어요. '+explain(e,e instanceof SyntaxError?'원본이 올바른 JSON 형식이 아니에요.':'예상하지 못한 오류로 중단했어요. 새로고침 후 다시 시도해 주세요.'))}
+  }catch(e){message('이전하지 못했거나 확인이 필요해요. 원본은 변경하지 않았어요. '+explain(e,'예상하지 못한 오류로 중단했어요. 새로고침 후 다시 시도해 주세요.'))}
  });
 }
 

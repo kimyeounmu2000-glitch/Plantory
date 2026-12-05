@@ -13,7 +13,25 @@ const settings = { hasOnboarded:true };
 const readFallback = '예상하지 못한 오류로 중단했어요. 새로고침 후 다시 시도해 주세요.';
 const backupFallback = '원문 백업을 만들지 못했어요. 저장소 원문은 그대로 유지됩니다.';
 
-module.exports = async function checkErrorPrivacy({ evaluate, load, send, draft, submit, drain, storeKey, consoleMessages }) {
+// Page-side factory for hostile thrown values. Installed before each document loads.
+const errorFactory = `window.plantoryMakeError = (kind, label) => {
+  const marker = ${JSON.stringify(marker)}, message = marker + ' ' + label;
+  if (kind === 'TypeError') return new TypeError(message);
+  // Allowed name on the first read, sensitive marker on every later read.
+  if (kind === 'changingName') {
+    window.plantoryNameReads = 0;
+    return { message, get name() { return ++window.plantoryNameReads === 1 ? 'TypeError' : marker; } };
+  }
+  if (kind === 'throwingName') return { message, get name() { throw Error(marker + ' name getter'); } };
+  if (kind === 'throwingPrototype') {
+    return new Proxy({ message }, { getPrototypeOf() { throw Error(marker + ' prototype lookup'); } });
+  }
+  const error = Error(message);
+  error.name = marker;
+  return error;
+};`;
+
+module.exports = async function checkErrorPrivacy({ evaluate, load, send, draft, submit, drain, storeKey, consoleMessages, pageErrors }) {
   const pendingKey = storeKey + '-migration-pending';
   const reload = () => load('Page.reload', {});
   const get = key => evaluate(key => localStorage.getItem(key), key);
@@ -51,17 +69,16 @@ module.exports = async function checkErrorPrivacy({ evaluate, load, send, draft,
     await settle();
     return consoleMessages.filter(text => text.includes(prefix));
   }
-  // Installs a page-side fault whose error carries the marker in both its name and message.
-  const fault = (target, method, errorType) => evaluate((target, method, errorType, marker) => {
+  // Installs a page-side fault that throws (or rejects with) a hostile value of the given kind.
+  const fault = (target, method, kind) => evaluate((target, method, kind) => {
     const owner = target === 'storage' ? Storage.prototype : target === 'locks' ? navigator.locks : URL;
     window.plantoryTestFault = { owner, method, original: Object.getOwnPropertyDescriptor(owner, method) };
     owner[method] = function () {
-      const error = new globalThis[errorType](marker + ' ' + method);
-      if (errorType === 'Error') error.name = marker;
+      const error = window.plantoryMakeError(kind, method);
       if (target === 'locks') return Promise.reject(error);
       throw error;
     };
-  }, target, method, errorType, marker);
+  }, target, method, kind);
   const clearFault = () => evaluate(() => {
     const { owner, method, original } = window.plantoryTestFault;
     if (original) Object.defineProperty(owner, method, original);
@@ -71,14 +88,21 @@ module.exports = async function checkErrorPrivacy({ evaluate, load, send, draft,
 
   const failures = [];
   async function check(label, body) {
+    const before = pageErrors.length;
     try {
       await body();
+      await settle();
+      const added = pageErrors.slice(before).map(error => typeof error === 'string' ? error : JSON.stringify(error));
+      assertClean(added, label + ' unhandled exception');
+      assert.deepEqual(added, [], 'Unexpected unhandled exception');
       console.log('PASS privacy: ' + label);
     } catch (error) {
       failures.push(label + ': ' + error.message);
       console.log('FAIL privacy: ' + label + ' -- ' + error.message);
     }
   }
+
+  const { identifier: factoryScript } = await send('Page.addScriptToEvaluateOnNewDocument', { source: errorFactory });
 
   // 1. Startup read of corrupted current storage: complete and truncated V8 excerpts.
   for (const [label, corrupted] of [['complete', shortMarker], ['truncated', marker + ' memo']]) {
@@ -117,8 +141,9 @@ module.exports = async function checkErrorPrivacy({ evaluate, load, send, draft,
   });
 
   // 3. Save failures inside and around the storage lock keep the stored value unchanged.
+  const emptyStore = JSON.stringify({ version:2, items:[], awards:{}, settings });
   async function seedTasks() {
-    await prepare([[storeKey, JSON.stringify({ version:2, items:[], awards:{}, settings })]]);
+    await prepare([[storeKey, emptyStore]]);
     for (const title of ['Synthetic privacy task 1', 'Synthetic privacy task 2']) {
       await draft(title, 'Synthetic privacy note');
       await submit(1);
@@ -136,14 +161,17 @@ module.exports = async function checkErrorPrivacy({ evaluate, load, send, draft,
     });
     await drain();
   };
-  for (const [label, target, method, errorType, prefix, kind] of [
+  for (const [label, target, method, kind, prefix, expected] of [
     ['storage write failure', 'storage', 'setItem', 'Error', '저장 실패', 'Error'],
+    ['storage write failure with a name that changes after the first read', 'storage', 'setItem', 'changingName', '저장 실패', 'TypeError'],
+    ['storage write failure with a throwing name getter', 'storage', 'setItem', 'throwingName', '저장 실패', 'Error'],
+    ['storage write failure with a throwing prototype lookup', 'storage', 'setItem', 'throwingPrototype', '저장 실패', 'Error'],
     ['storage lock failure', 'locks', 'request', 'TypeError', '저장 작업 실패', 'TypeError'],
   ]) {
     await check(label + ' logs a fixed diagnostic and keeps the stored value', async () => {
       const before = await seedTasks();
       consoleMessages.length = 0;
-      await fault(target, method, errorType);
+      await fault(target, method, kind);
       try {
         await toggleFirst();
       } finally {
@@ -151,7 +179,8 @@ module.exports = async function checkErrorPrivacy({ evaluate, load, send, draft,
       }
       const logs = await logsFor(prefix);
       assertClean([...consoleMessages, await pageText()], label);
-      assert.deepEqual(logs, [prefix + ': ' + kind]);
+      assert.deepEqual(logs, [prefix + ': ' + expected]);
+      if (kind === 'changingName') assert.equal(await evaluate(() => window.plantoryNameReads), 1, 'The error name must be read once');
       assert.match(await pageText(), /저장하지 못했어요|저장 작업을 완료하지 못했어요/, 'Storage guidance must remain');
       assert.equal(await get(storeKey), before, 'Stored value must be unchanged');
       await reload();
@@ -159,7 +188,52 @@ module.exports = async function checkErrorPrivacy({ evaluate, load, send, draft,
     });
   }
 
-  // 4. Migration of a corrupted v2 original: complete and truncated V8 excerpts.
+  // 4. A committed save whose first render fails: one write, one close, a fixed notice and diagnostic.
+  for (const kind of ['Error', 'throwingName']) {
+    await check('post-save render failure (' + kind + ') saves and closes once without exposing the marker', async () => {
+      await prepare([[storeKey, emptyStore]]);
+      const title = 'Synthetic render failure ' + kind;
+      await draft(title, 'Synthetic render note');
+      await evaluate((key, kind) => {
+        const counts = window.plantoryCounts = { writes:0, closes:0 };
+        const write = Storage.prototype.setItem;
+        window.plantoryRestoreWrite = () => { Storage.prototype.setItem = write; };
+        Storage.prototype.setItem = function (name, value) {
+          if (name === key) counts.writes++;
+          return write.call(this, name, value);
+        };
+        const overlay = document.getElementById('editorOverlay');
+        let hidden = overlay.hidden;
+        new MutationObserver(() => {
+          if (overlay.hidden && !hidden) counts.closes++;
+          hidden = overlay.hidden;
+        }).observe(overlay, { attributes:true, attributeFilter:['hidden'] });
+        const list = document.querySelector('#homeTasks');
+        list.replaceChildren = () => { delete list.replaceChildren; throw window.plantoryMakeError(kind, 'render'); };
+      }, storeKey, kind);
+      consoleMessages.length = 0;
+      try {
+        await submit(1);
+        await drain();
+        assert.match(await evaluate(() => document.querySelector('#toast').textContent), /기록은 저장했지만 화면을 갱신하지 못했어요/);
+        assert.deepEqual(await logsFor('화면 갱신 실패'), ['화면 갱신 실패: Error']);
+        assertClean([...consoleMessages, await pageText()], 'Post-save render failure');
+        assert.deepEqual(await evaluate(() => window.plantoryCounts), { writes:1, closes:1 });
+        assert.equal(await evaluate(() => document.getElementById('editorOverlay').hidden), true, 'Editor must close');
+        await submit(1); // A stale submit from the closed editor must not save or close again.
+        await drain();
+        assert.deepEqual(await evaluate(() => window.plantoryCounts), { writes:1, closes:1 });
+      } finally {
+        await evaluate(() => window.plantoryRestoreWrite());
+      }
+      const saved = await get(storeKey);
+      assert.equal(JSON.parse(saved).items.filter(item => item.title === title).length, 1, 'Exactly one record must be saved');
+      await reload();
+      assert.equal(await get(storeKey), saved, 'Saved record must survive reload');
+    });
+  }
+
+  // 5. Migration of a corrupted v2 original: complete and truncated V8 excerpts.
   for (const [label, corruptedOld] of [['complete', shortMarker], ['truncated', marker + ' legacy']]) {
     await check('corrupted migration source shows fixed guidance (' + label + ' marker)', async () => {
       await prepare([[oldStore, corruptedOld]]);
@@ -175,15 +249,18 @@ module.exports = async function checkErrorPrivacy({ evaluate, load, send, draft,
     });
   }
 
-  // 5. Unexpected non-SyntaxError failures in both migration actions.
+  // 6. Unexpected failures in both migration actions, including values that resist inspection.
   const legacy = JSON.stringify({ version:2, items:[], awards:{}, settings });
-  for (const [label, button, target, method, expected] of [
-    ['migration apply', '#migrationApply', 'locks', 'request', readFallback],
-    ['migration original backup', '#migrationBackup', 'url', 'createObjectURL', backupFallback],
+  for (const [label, button, target, method, kind, expected] of [
+    ['migration apply', '#migrationApply', 'locks', 'request', 'TypeError', readFallback],
+    ['migration apply with a throwing prototype lookup', '#migrationApply', 'locks', 'request', 'throwingPrototype', readFallback],
+    ['migration apply with a throwing name getter', '#migrationApply', 'locks', 'request', 'throwingName', readFallback],
+    ['migration original backup', '#migrationBackup', 'url', 'createObjectURL', 'TypeError', backupFallback],
+    ['migration original backup with a throwing prototype lookup', '#migrationBackup', 'url', 'createObjectURL', 'throwingPrototype', backupFallback],
   ]) {
     await check(label + ' hides an unexpected error behind fixed guidance', async () => {
       await prepare([[oldStore, legacy]]);
-      await fault(target, method, 'TypeError');
+      await fault(target, method, kind);
       try {
         await evaluate(selector => document.querySelector(selector).click(), button);
         const text = await waitForStatus(expected);
@@ -198,7 +275,7 @@ module.exports = async function checkErrorPrivacy({ evaluate, load, send, draft,
     });
   }
 
-  // 6. Application-authored guidance stays visible in both migration actions.
+  // 7. Application-authored guidance stays visible in both migration actions.
   await check('application-authored migration guidance is preserved', async () => {
     const current = JSON.stringify({ version:2, items:[], awards:{}, settings });
     // A pending journal without any original opens the notice with nothing to back up or migrate.
@@ -211,6 +288,7 @@ module.exports = async function checkErrorPrivacy({ evaluate, load, send, draft,
     assert.equal(await get(pendingKey), legacy, 'Pending journal must be preserved');
   });
 
+  await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: factoryScript });
   await evaluate(() => localStorage.clear());
   await reload();
   assert.deepEqual(failures, [], 'Error privacy failures');
