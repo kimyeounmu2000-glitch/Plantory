@@ -454,7 +454,7 @@ try{
  const latest=localStorage.getItem(STORE);storageSnapshot=latest;
  if(latest!==null)data=normalize(JSON.parse(latest));
  migrationBlocked=localStorage.getItem(MIGRATION)!==null||(latest===null&&(localStorage.getItem(OLD_STORE)!==null||localStorage.getItem(LEGACY)!==null));
-}catch(e){persistError=true;console.warn('저장소 읽기 실패:',e)}
+}catch(e){persistError=true;console.warn('저장소 읽기 실패:',e?.name||'Error')}
 let view='home',selected=today(),month=new Date(fromKey(today()).getFullYear(),fromKey(today()).getMonth(),1),editorType='task',editId=null,editingColor=null,toaster=null;
 function notify(s,persistent=false){const t=$('toast');t.textContent=s;t.hidden=false;clearTimeout(toaster);if(!persistent)toaster=setTimeout(()=>t.hidden=true,3400)}
 let failedEditorDraft=false;
@@ -719,7 +719,7 @@ function setupMigration(){
     message('이전과 원문 일치 확인을 완료했어요. 새 저장 공간을 엽니다.');
     location.reload();
    });
-  }catch(e){message('이전하지 못했거나 확인이 필요해요. 원본은 변경하지 않았어요. '+e.message)}
+  }catch(e){message('이전하지 못했거나 확인이 필요해요. 원본은 변경하지 않았어요. '+(e instanceof SyntaxError?'원본이 올바른 JSON 형식이 아니에요.':e.message))}
  });
 }
 

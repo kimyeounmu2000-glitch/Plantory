@@ -43,6 +43,7 @@ async function main() {
   let browser, socket, browserExit;
   const outstanding = new Map();
   const pageErrors = [];
+  const consoleMessages = [];
   let sequence = 0;
   const abort = () => {
     for (const { reject } of outstanding.values()) reject(signal.reason);
@@ -99,6 +100,10 @@ async function main() {
         loaded?.();
       } else if (message.method === 'Runtime.exceptionThrown') {
         pageErrors.push(message.params.exceptionDetails);
+      } else if (message.method === 'Runtime.consoleAPICalled') {
+        consoleMessages.push(message.params.args
+          .map(arg => [arg.value, arg.description, arg.preview?.description].filter(Boolean).join(' '))
+          .join(' '));
       } else if (message.method === 'Page.javascriptDialogOpening') {
         const { type, message: text } = message.params;
         const accept = acceptCancel && type === 'confirm';
@@ -274,6 +279,9 @@ async function main() {
       };
       await require('./data-integrity-cases.cjs')({
         evaluate, load, send, draft, submit, drain, editorState, confirm, profile, storeKey,
+      });
+      await require('./error-privacy-cases.cjs')({
+        evaluate, load, draft, submit, drain, storeKey, consoleMessages,
       });
     }
     assert.deepEqual(pageErrors, [], 'Unexpected browser errors');
