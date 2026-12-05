@@ -364,6 +364,7 @@ window.Plantory3D={create(){
 
 
 (()=>{'use strict';
+const MAX_RECORDS=15000, MAX_BACKUP_BYTES=4*1024*1024;
 const REWARD_MESSAGES=[["오늘의 노력이 꽃으로 피어났어요.", "오늘 하루도 정말 고생 많았어요."], ["정성껏 가꾼 하루가 꽃을 피웠어요.", "작은 노력 하나하나가 모인 결과예요."], ["당신의 노력이 아름다운 결실을 맺었어요.", "오늘도 끝까지 해내느라 수고했어요."], ["오늘 심은 노력이 꽃이 되었어요.", "이 순간을 마음껏 기뻐해도 좋아요."], ["기다리던 꽃이 드디어 피어났어요.", "꾸준히 노력한 당신에게 주는 선물이에요."], ["오늘의 땀방울이 꽃잎이 되었어요.", "열심히 보낸 하루를 축하해요."], ["차곡차곡 쌓인 노력이 피어났어요.", "오늘도 의미 있는 하루를 만들었네요."], ["노력의 끝에 작은 꽃이 기다리고 있었어요.", "오늘 하루도 참 잘해냈어요."], ["소중한 하루가 한 송이 꽃이 되었어요.", "당신이 직접 만들어 낸 결실이에요."], ["오늘의 결실이 정원에 피어났어요.", "하나씩 해낸 순간들이 모여 이 꽃이 되었어요."], ["오늘의 할 일을 모두 완료했어요!", "마지막까지 해낸 당신에게 박수를 보내요."], ["하루를 멋지게 마무리했어요.", "이제 편안한 마음으로 쉬어도 좋아요."], ["오늘도 목표에 한 걸음 다가갔어요.", "그 걸음이 모여 멋진 정원을 만들 거예요."], ["오늘의 할 일을 모두 완료했어요!", "자신에게 건넨 약속을 지킨 하루였네요."], ["오늘의 할 일을 모두 해냈어요.", "수고한 만큼 충분히 뿌듯해해도 좋아요."], ["하루의 마지막 칸까지 채웠어요.", "오늘의 성취를 꽃으로 간직해요."], ["작은 목표들이 큰 기쁨이 되었어요.", "오늘도 하나씩 이루어 낸 당신을 응원해요."], ["오늘의 할 일을 모두 완료했어요!", "오늘의 기록이 정원에 남았어요."], ["또 하나의 멋진 하루를 만들었어요.", "그 안에 담긴 노력이 참 소중해요."], ["오늘의 도전을 성공적으로 마쳤어요.", "꽃 한 송이와 함께 기쁨을 나눠요."], ["오늘도 정말 수고 많았어요.", "당신의 노력이 예쁜 꽃으로 돌아왔어요."], ["열심히 보낸 하루에 꽃을 선물할게요.", "이제 잠시 쉬어 가도 괜찮아요."], ["오늘 하루도 참 애썼어요.", "당신이 해낸 모든 순간을 기억할게요."], ["수고한 마음에 꽃 한 송이를 놓아둘게요.", "오늘의 노력은 충분히 소중해요."], ["바쁜 하루 끝에 꽃이 피었어요.", "이제 조금은 여유를 누려 봐요."], ["오늘도 묵묵히 자신의 길을 걸었네요.", "그 발걸음 끝에 작은 꽃이 피었어요."], ["당신을 위한 꽃이 준비되었어요.", "하루를 성실히 채운 당신에게 전하는 선물이에요."], ["오늘의 수고가 따뜻한 꽃이 되었어요.", "스스로에게도 잘했다고 말해 주세요."], ["하루를 채우느라 고생했어요.", "오늘만큼은 마음 편히 뿌듯해해도 좋아요."], ["오늘의 끝자락에 꽃이 피었어요.", "수고한 당신에게 작은 기쁨이 되길 바라요."], ["어제보다 한 송이 더 피어났어요.", "당신의 정원이 조금씩 풍성해지고 있어요."], ["작은 성장이 오늘도 이어졌어요.", "꾸준함이 만들어 낸 꽃이에요."], ["당신의 정원에 새로운 이야기가 생겼어요.", "오늘의 성취가 그 첫 문장이에요."], ["매일의 노력이 정원을 채우고 있어요.", "오늘도 소중한 꽃 한 송이를 더했네요."], ["한 걸음의 노력이 꽃으로 돌아왔어요.", "내일도 당신만의 속도로 나아가요."], ["오늘의 성장이 꽃잎에 담겼어요.", "작지만 분명한 변화를 만들어 냈어요."], ["당신의 하루가 정원을 물들였어요.", "오늘의 노력도 아름답게 남을 거예요."], ["또 하나의 꽃이 당신을 기다렸어요.", "오늘 끝까지 해냈기에 만날 수 있었어요."], ["오늘의 이야기가 꽃으로 남았어요.", "내일은 또 어떤 꽃이 피어날까요?"], ["당신의 정원이 오늘도 자랐어요.", "한 송이씩 쌓이는 성취를 응원해요."]];
 // Versioned optional metadata shares the existing atomic storage snapshot.
 function normalizeCelebration(value, awards) {
@@ -418,13 +419,13 @@ function makeId(){return globalThis.crypto?.randomUUID?.()||`id-${Date.now()}-${
 function normalize(input){
  const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
  const reject=()=>{throw Error('지원하지 않거나 손상된 기록이 있어 원본을 보존했어요.')};
- if(!object(input)||(input.version!==undefined&&input.version!==2)||!Array.isArray(input.items)||input.items.length>15000)reject();
+ if(!object(input)||(input.version!==undefined&&input.version!==2)||!Array.isArray(input.items)||input.items.length>MAX_RECORDS)reject();
  const result=structuredClone(input),base=defaultData(),ids=new Set();
  result.version=input.version??2;
  result.items=input.items.map(x=>{
   if(!object(x)||typeof x.id!=='string'||!x.id||ids.has(x.id)||!validDate(x.date)||!['task','event'].includes(x.type)||typeof x.title!=='string'||x.title.length>90)reject();
   ids.add(x.id);
-  if(x.time!==undefined&&x.time!==''&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(x.time))reject();
+  if(x.time!==undefined&&(typeof x.time!=='string'||(x.time!==''&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(x.time))))reject();
   if(x.note!==undefined&&(typeof x.note!=='string'||x.note.length>500))reject();
   if(x.done!==undefined&&typeof x.done!=='boolean')reject();
   if(x.color!==undefined&&x.color!==null&&!validHex(x.color))reject();
@@ -469,6 +470,7 @@ function persist(){
  if(persistError){storageWarning('기존 기록을 읽지 못해 저장을 중단했어요. 원본은 보존됩니다.');return false}
  try{
   if(localStorage.getItem(STORE)!==storageSnapshot){storageWarning('다른 탭에서 기록이 변경되어 저장하지 않았어요. 다른 탭을 닫고 새로고침 후 다시 시도해 주세요.');return false}
+  if(data.items.length>MAX_RECORDS){storageWarning('기록은 최대 '+MAX_RECORDS+'개까지 저장할 수 있어요. 기존 기록을 정리한 뒤 다시 시도해 주세요.');return false}
   const next=JSON.stringify(data);localStorage.setItem(STORE,next);storageSnapshot=next;failedEditorDraft=false;return true;
  }catch(e){storageWarning('저장하지 못했어요. 저장 공간 또는 브라우저 설정을 확인한 뒤 다시 저장해 주세요.');console.warn(e);return false}
 }
@@ -554,16 +556,33 @@ function animateGrowth(from, to) {
  step(from);
 }
 // Commit one snapshot: a failed write rolls back tasks, settings, growth and rewards.
-function commitTasks(change, message) {
+function commitTasks(change, message, finishEditor) {
  const before = structuredClone(data), previousStage = stage(),rewardSource=document.activeElement.closest('.entry')?.dataset.id,wasCheck=document.activeElement.matches('.check');
- change();
- const awarded = rewardToday(), k = today();
- data.growth[k] = stage(false);
- if(awarded){data.celebration??=normalizeCelebration(undefined,data.awards);takeRewardMessage(data.celebration,k)}
- if (!persist()) { data = before; render();if(wasCheck)focusTaskCheck(rewardSource); return false; }
- render();if(wasCheck)focusTaskCheck(rewardSource); animateGrowth(previousStage, stage());
- if (awarded) showRewardCelebration(k,rewardSource);
- else if (message) notify(message);
+ let awarded, k, saved = false;
+ try {
+  change();
+  awarded = rewardToday();
+  k = today();
+  data.growth[k] = stage(false);
+  if(awarded){data.celebration??=normalizeCelebration(undefined,data.awards);takeRewardMessage(data.celebration,k)}
+  saved = persist();
+ } finally {
+  if (!saved) data = before;
+ }
+ if (!saved) { render();if(wasCheck)focusTaskCheck(rewardSource); return false; }
+ try {
+  try {
+   render();if(wasCheck)focusTaskCheck(rewardSource); animateGrowth(previousStage, stage());
+   if (awarded) showRewardCelebration(k,rewardSource);
+   else if (message) notify(message);
+  } finally {
+   // The editor must finish its committed operation even when the view refresh fails.
+   finishEditor?.();
+  }
+ } catch (e) {
+  notify('기록은 저장했지만 화면을 갱신하지 못했어요. 새로고침해 주세요.',true);
+  console.warn(e);
+ }
  return true;
 }
 function renderEntries(target,arr,type){const root=$(target);root.replaceChildren();const content=type?arr.filter(x=>x.type===type):arr;if(!content.length){const empty=newEl('div','empty');empty.append(newEl('strong','',type==='task'?'오늘의 할 일이 없어요':type==='event'?'약속·예약이 없어요.':'등록한 기록이 없어요.'),newEl('span','','+ 버튼으로 간편하게 추가해 보세요.'));root.append(empty);return}
@@ -652,16 +671,17 @@ function saveEditor(event){
  if(!title||!validDate(date)){notify('제목과 날짜를 확인해 주세요.');return}
  const old=data.items.find(x=>x.id===editId);
  const next={id:editId||makeId(),type:editorType,title,date,time:$('itemTime').value,note:$('itemNote').value.trim(),color:editingColor,done:old?.type==='task'&&editorType==='task'?old.done:false};
- if(!commitTasks(()=>{
+ commitTasks(()=>{
   if(old)Object.assign(old,next);else data.items.push(next);
   if($('saveDefault').checked)data.settings[editorType==='task'?'defaultTaskColor':'defaultEventColor']=editingColor;
- },editId?'기록을 수정했어요.':'기록을 저장했어요.'))return;
- selected=date;month=new Date(fromKey(date).getFullYear(),fromKey(date).getMonth(),1);
- overlayClose('editorOverlay',true);render();
+ },editId?'기록을 수정했어요.':'기록을 저장했어요.',()=>{
+  selected=date;month=new Date(fromKey(date).getFullYear(),fromKey(date).getMonth(),1);
+  overlayClose('editorOverlay',true);render();
+ });
 }
 function deleteEditor(){
  if(!editId||!confirm('이 기록을 삭제할까요?'))return;
- if(commitTasks(()=>{data.items=data.items.filter(x=>x.id!==editId)},'기록을 삭제했어요.'))overlayClose('editorOverlay',true);
+ commitTasks(()=>{data.items=data.items.filter(x=>x.id!==editId)},'기록을 삭제했어요.',()=>overlayClose('editorOverlay',true));
 }
 function setThemeValue(key,v){const prev=data.settings[key];data.settings[key]=v;if(!persist()){data.settings[key]=prev;return}paintTheme()}
 function openHelp(){overlayOpen('helpOverlay')}
@@ -708,16 +728,44 @@ function exportBackup(){
  try{raw=localStorage.getItem(STORE)}catch(e){notify('저장소를 읽을 수 없어 백업을 만들지 않았어요. 원본은 변경하지 않았어요.');return}
  if(!persistError&&raw!==storageSnapshot){notify('다른 탭에서 기록이 변경됐어요. 새로고침 후 백업해 주세요.');return}
  if(persistError&&raw===null){notify('보존할 원문을 읽지 못했어요. 저장소를 초기화하지 말고 복구 지원을 요청해 주세요.');return}
- if(persistError&&new TextDecoder('utf-8',{ignoreBOM:true}).decode(new TextEncoder().encode(raw))!==raw){storageWarning('원문에 UTF-8로 보존할 수 없는 문자가 있어 파일을 만들지 않았어요. 저장소 원문을 유지한 채 복구 지원을 요청해 주세요.');return}
  // Recovery exports preserve the stored text exactly; they are not valid import backups.
- const content=persistError?raw:JSON.stringify({...data,exportedAt:new Date().toISOString()},null,2);
- const blob=new Blob([content],{type:persistError?'text/plain;charset=utf-8':'application/json'});
+ let content=raw;
+ if(!persistError){
+  try{content=JSON.stringify({...data,exportedAt:new Date().toISOString()})}
+  catch(e){notify('백업 파일을 만들 수 없어요. 저장소 원본은 그대로 유지됩니다.',true);return}
+ }
+ let blob=new Blob([content],{type:persistError?'text/plain;charset=utf-8':'application/json'});
+ const backupTooLarge=!persistError&&blob.size>MAX_BACKUP_BYTES;
+ let preservationOnly=false;
+ let encoding='utf-8';
+ if(persistError||backupTooLarge){
+  const rawBytes=new TextEncoder().encode(raw);
+  const exactUtf8=new TextDecoder('utf-8',{ignoreBOM:true}).decode(rawBytes)===raw;
+  if(persistError&&!exactUtf8){storageWarning('원문에 UTF-8로 보존할 수 없는 문자가 있어 파일을 만들지 않았어요. 저장소 원문을 유지한 채 복구 지원을 요청해 주세요.');return}
+  if(backupTooLarge&&exactUtf8&&rawBytes.length<=MAX_BACKUP_BYTES){
+   // Keep a valid raw backup restorable when the export timestamp alone crosses the limit.
+   blob=new Blob([rawBytes],{type:'application/json'});
+  }else if(backupTooLarge){
+   preservationOnly=true;
+   if(exactUtf8)blob=new Blob([rawBytes],{type:'text/plain;charset=utf-8'});
+   else{
+    // Preserve isolated UTF-16 code units without replacement. The file name and notice identify the encoding.
+    const bytes=new Uint8Array(2+raw.length*2),view=new DataView(bytes.buffer);
+    view.setUint16(0,0xfeff,true);
+    for(let i=0;i<raw.length;i++)view.setUint16(2+i*2,raw.charCodeAt(i),true);
+    blob=new Blob([bytes],{type:'text/plain;charset=utf-16le'});
+    encoding='utf-16le';
+   }
+  }
+ }
  const url=URL.createObjectURL(blob),a=document.createElement('a');
- a.href=url;a.download=persistError?`plantory-recovery-original-${today()}.txt`:`plantory-backup-${today()}.json`;
+ a.href=url;a.download=persistError?`plantory-recovery-original-${today()}.txt`:preservationOnly?`plantory-preservation-only-${encoding}-${today()}.txt`:`plantory-backup-${today()}.json`;
  document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
+ if(preservationOnly){notify('복원 한도(4MB)를 넘어 보존 전용 파일('+encoding+') 다운로드를 시작했어요. 현재 버전에서 직접 복원할 수 없어요.',true);return}
  notify(persistError?'복구용 원문을 내려받았어요. JSON 복원용 파일은 아니며, 기존 저장값은 유지됩니다.':'백업 파일 다운로드를 시작했어요.');
 }
-async function importBackup(e){const file=e.target.files?.[0];e.target.value='';if(!file)return;if(file.size>4*1024*1024){notify('백업 파일은 4MB 이하여야 해요.');return}let next;try{next=normalize(JSON.parse(await file.text()))}catch(err){notify('올바른 Plantory 백업 파일이 아니에요.');return}if(!confirm(`현재 기록 ${data.items.length}개를 백업 기록 ${next.items.length}개로 교체할까요? 기존 기록은 되돌릴 수 없어요.`))return;const old=data;data=next;data.settings.hasOnboarded=true;if(!persist()){data=old;return}selected=today();month=new Date(fromKey(today()).getFullYear(),fromKey(today()).getMonth(),1);overlayClose('settingsOverlay');go('home');notify('백업에서 기록을 복원했어요.')}
+// Limit file bytes before decoding or parsing; valid UTF-8 cannot decode to more UTF-16 code units than bytes.
+async function importBackup(e){const file=e.target.files?.[0];e.target.value='';if(!file)return;if(file.size>MAX_BACKUP_BYTES){notify('백업 파일은 4MB 이하여야 해요.');return}let next;try{next=normalize(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer())))}catch(err){notify('올바른 Plantory 백업 파일이 아니에요.');return}if(!confirm(`현재 기록 ${data.items.length}개를 백업 기록 ${next.items.length}개로 교체할까요? 기존 기록은 되돌릴 수 없어요.`))return;const old=data;data=next;data.settings.hasOnboarded=true;if(!persist()){data=old;return}selected=today();month=new Date(fromKey(today()).getFullYear(),fromKey(today()).getMonth(),1);overlayClose('settingsOverlay');go('home');notify('백업에서 기록을 복원했어요.')}
 // Swipe gestures: left/right cycles DAY-HOME-MONTH. Vertical swipe is month-only, within the month card.
 let start=null,suppressClickUntil=0;
 const surface=$('gestureSurface');

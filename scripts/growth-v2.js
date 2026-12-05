@@ -39,15 +39,32 @@ function animateGrowth(from, to) {
  step(from);
 }
 // Commit one snapshot: a failed write rolls back tasks, settings, growth and rewards.
-function commitTasks(change, message) {
+function commitTasks(change, message, finishEditor) {
  const before = structuredClone(data), previousStage = stage(),rewardSource=document.activeElement.closest('.entry')?.dataset.id,wasCheck=document.activeElement.matches('.check');
- change();
- const awarded = rewardToday(), k = today();
- data.growth[k] = stage(false);
- if(awarded){data.celebration??=normalizeCelebration(undefined,data.awards);takeRewardMessage(data.celebration,k)}
- if (!persist()) { data = before; render();if(wasCheck)focusTaskCheck(rewardSource); return false; }
- render();if(wasCheck)focusTaskCheck(rewardSource); animateGrowth(previousStage, stage());
- if (awarded) showRewardCelebration(k,rewardSource);
- else if (message) notify(message);
+ let awarded, k, saved = false;
+ try {
+  change();
+  awarded = rewardToday();
+  k = today();
+  data.growth[k] = stage(false);
+  if(awarded){data.celebration??=normalizeCelebration(undefined,data.awards);takeRewardMessage(data.celebration,k)}
+  saved = persist();
+ } finally {
+  if (!saved) data = before;
+ }
+ if (!saved) { render();if(wasCheck)focusTaskCheck(rewardSource); return false; }
+ try {
+  try {
+   render();if(wasCheck)focusTaskCheck(rewardSource); animateGrowth(previousStage, stage());
+   if (awarded) showRewardCelebration(k,rewardSource);
+   else if (message) notify(message);
+  } finally {
+   // The editor must finish its committed operation even when the view refresh fails.
+   finishEditor?.();
+  }
+ } catch (e) {
+  notify('기록은 저장했지만 화면을 갱신하지 못했어요. 새로고침해 주세요.',true);
+  console.warn(e);
+ }
  return true;
 }

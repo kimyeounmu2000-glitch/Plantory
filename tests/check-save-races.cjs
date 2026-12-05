@@ -20,7 +20,7 @@ async function main() {
     throw new Error('Sprint 4 save-race checks require a Node.js runtime with global WebSocket support (found ' + process.version + ').');
   }
   const mode = process.argv[2] || 'both';
-  assert(['A', 'B', 'both'].includes(mode), 'Expected scenario A, B, or both');
+  assert(['A', 'B', 'both', 'integrity', 'all'].includes(mode), 'Expected scenario A, B, both, integrity, or all');
   const source = fs.readFileSync(htmlPath, 'utf8');
   const queueDeclaration = 'let storageQueue=Promise.resolve();';
   assert.equal(source.split(queueDeclaration).length, 2, 'Expected one storage queue declaration');
@@ -208,7 +208,7 @@ async function main() {
     await load('Page.navigate', { url });
     assert(await evaluate(() => isSecureContext && !!navigator.locks), 'Native Web Locks are required');
 
-    if (mode !== 'B') {
+    if (mode !== 'B' && mode !== 'integrity') {
       await reset();
       const payload = await draft('Synthetic A authorized', 'Synthetic A payload');
       await hold();
@@ -226,7 +226,7 @@ async function main() {
       console.log('PASS A: one authorized record after three submit attempts and reload');
     }
 
-    if (mode !== 'A') {
+    if (mode !== 'A' && mode !== 'integrity') {
       await reset();
       const payload = await draft('Synthetic B authorized record', 'Synthetic B authorized payload');
       await submit(1);
@@ -260,6 +260,21 @@ async function main() {
       await cancel();
       await reloadAndCompare(saved, 'B');
       console.log('PASS B: canceled submit left the newer draft and authorized record intact after reload');
+    }
+    if (mode === 'integrity' || mode === 'all') {
+      const confirm = async action => {
+        acceptCancel = true;
+        try {
+          await action();
+          await drain();
+          assert.equal(acceptCancel, false, 'Expected the browser confirmation');
+        } finally {
+          acceptCancel = false;
+        }
+      };
+      await require('./data-integrity-cases.cjs')({
+        evaluate, load, send, draft, submit, drain, editorState, confirm, profile, storeKey,
+      });
     }
     assert.deepEqual(pageErrors, [], 'Unexpected browser errors');
   } finally {
