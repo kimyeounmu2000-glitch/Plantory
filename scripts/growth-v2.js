@@ -64,7 +64,7 @@ function commitTasks(change, message, finishEditor) {
   }
  } catch (e) {
   notify('기록은 저장했지만 화면을 갱신하지 못했어요. 새로고침해 주세요.',true);
-  console.warn(e);
+  console.warn('화면 갱신 실패:',errorKind(e));
  }
  return true;
 }
