@@ -189,9 +189,28 @@ module.exports = async function checkErrorPrivacy({ evaluate, load, send, draft,
   }
 
   // 4. A committed save whose first render fails: one write, one close, a fixed notice and diagnostic.
-  for (const kind of ['Error', 'throwingName']) {
+  // Seeds an earned reward and growth for today first, so the save must leave them untouched.
+  async function seedReward() {
+    await prepare([[storeKey, emptyStore]]);
+    await draft('Synthetic rewarded task', 'Synthetic reward note');
+    await submit(1);
+    await drain();
+    await evaluate(() => {
+      const box = document.querySelector('input[type=checkbox][aria-label="Synthetic rewarded task 완료 표시"]');
+      if (!box) throw Error('Synthetic rewarded task checkbox not found');
+      box.checked = true;
+      box.dispatchEvent(new Event('change'));
+    });
+    await drain();
+    await reload();
+    const seeded = JSON.parse(await get(storeKey));
+    assert.equal(Object.keys(seeded.awards).length, 1, 'Seed must earn one reward');
+    assert(Object.values(seeded.growth ?? {}).some(stage => stage > 0), 'Seed must record growth');
+    return seeded;
+  }
+  for (const [kind, expected] of [['Error', 'Error'], ['throwingName', 'Error'], ['changingName', 'TypeError']]) {
     await check('post-save render failure (' + kind + ') saves and closes once without exposing the marker', async () => {
-      await prepare([[storeKey, emptyStore]]);
+      const seeded = await seedReward();
       const title = 'Synthetic render failure ' + kind;
       await draft(title, 'Synthetic render note');
       await evaluate((key, kind) => {
@@ -199,8 +218,9 @@ module.exports = async function checkErrorPrivacy({ evaluate, load, send, draft,
         const write = Storage.prototype.setItem;
         window.plantoryRestoreWrite = () => { Storage.prototype.setItem = write; };
         Storage.prototype.setItem = function (name, value) {
-          if (name === key) counts.writes++;
-          return write.call(this, name, value);
+          const result = write.call(this, name, value);
+          if (name === key) counts.writes++; // Counted only after the write succeeded.
+          return result;
         };
         const overlay = document.getElementById('editorOverlay');
         let hidden = overlay.hidden;
@@ -216,18 +236,28 @@ module.exports = async function checkErrorPrivacy({ evaluate, load, send, draft,
         await submit(1);
         await drain();
         assert.match(await evaluate(() => document.querySelector('#toast').textContent), /기록은 저장했지만 화면을 갱신하지 못했어요/);
-        assert.deepEqual(await logsFor('화면 갱신 실패'), ['화면 갱신 실패: Error']);
+        assert.deepEqual(await logsFor('화면 갱신 실패'), ['화면 갱신 실패: ' + expected]);
+        if (kind === 'changingName') assert.equal(await evaluate(() => window.plantoryNameReads), 1, 'The error name must be read once');
         assertClean([...consoleMessages, await pageText()], 'Post-save render failure');
         assert.deepEqual(await evaluate(() => window.plantoryCounts), { writes:1, closes:1 });
         assert.equal(await evaluate(() => document.getElementById('editorOverlay').hidden), true, 'Editor must close');
-        await submit(1); // A stale submit from the closed editor must not save or close again.
+        // A stale submit from the closed editor must not save, close again or change the committed bytes.
+        const committed = await get(storeKey);
+        await submit(1);
         await drain();
+        assert.equal(await get(storeKey), committed, 'Stale resubmission changed the committed storage bytes');
         assert.deepEqual(await evaluate(() => window.plantoryCounts), { writes:1, closes:1 });
+        assertClean([...consoleMessages, await pageText()], 'Stale resubmission');
       } finally {
         await evaluate(() => window.plantoryRestoreWrite());
       }
-      const saved = await get(storeKey);
-      assert.equal(JSON.parse(saved).items.filter(item => item.title === title).length, 1, 'Exactly one record must be saved');
+      const saved = await get(storeKey), result = JSON.parse(saved);
+      assert.equal(result.items.filter(item => item.title === title).length, 1, 'Exactly one record must be saved');
+      assert.deepEqual(result.awards, seeded.awards, 'Earned rewards must be preserved');
+      for (const [date, stage] of Object.entries(seeded.growth)) {
+        assert.equal(result.growth[date], stage, 'Achieved growth must be preserved for ' + date);
+      }
+      assert.deepEqual(result.celebration, seeded.celebration, 'Reward celebration state must be preserved');
       await reload();
       assert.equal(await get(storeKey), saved, 'Saved record must survive reload');
     });
